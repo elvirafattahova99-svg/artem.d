@@ -1,0 +1,740 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>Ёжик-Путешественник</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; user-select: none; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #1a1a2e; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; touch-action: none; overscroll-behavior: none; }
+  #game { position: fixed; inset: 0; display: block; background: linear-gradient(#87ceeb, #b0e0e6); }
+  #hud { position: fixed; top: 10px; left: 10px; right: 10px; display: flex; justify-content: space-between; align-items: center; color: #fff; font-weight: 700; font-size: 18px; text-shadow: 2px 2px 0 rgba(0,0,0,0.5); pointer-events: none; z-index: 10; }
+  #hud .box { background: rgba(0,0,0,0.35); padding: 8px 14px; border-radius: 14px; }
+  #controls { position: fixed; bottom: 0; left: 0; right: 0; height: 140px; display: flex; justify-content: space-between; align-items: flex-end; padding: 10px 16px 20px; z-index: 20; pointer-events: none; }
+  .btn { pointer-events: auto; width: 78px; height: 78px; border-radius: 50%; background: rgba(255,255,255,0.25); border: 3px solid rgba(255,255,255,0.6); color: #fff; font-size: 34px; font-weight: 900; display: flex; align-items: center; justify-content: center; backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); box-shadow: 0 4px 12px rgba(0,0,0,0.3); transition: transform 0.08s, background 0.08s; }
+  .btn:active, .btn.active { background: rgba(255,255,255,0.5); transform: scale(0.92); }
+  #jump { width: 96px; height: 96px; font-size: 40px; background: rgba(255,200,80,0.35); border-color: rgba(255,220,120,0.8); }
+  .left { display: flex; gap: 14px; }
+  #overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.7); display: none; align-items: center; justify-content: center; flex-direction: column; color: #fff; z-index: 30; text-align: center; padding: 20px; }
+  #overlay h1 { font-size: 36px; margin-bottom: 14px; text-shadow: 3px 3px 0 #000; }
+  #overlay p { font-size: 18px; margin-bottom: 20px; line-height: 1.5; }
+  #overlay button { padding: 14px 32px; font-size: 20px; font-weight: 700; background: #ffcc44; color: #333; border: none; border-radius: 12px; cursor: pointer; box-shadow: 0 4px 0 #cc9922; }
+  #overlay button:active { transform: translateY(2px); box-shadow: 0 2px 0 #cc9922; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud">
+  <div class="box" id="levelBox">Уровень: 1 / 50</div>
+  <div class="box" id="coinBox">🪙 0 / 0</div>
+</div>
+<div id="controls">
+  <div class="left">
+    <div class="btn" id="btnLeft">◀</div>
+    <div class="btn" id="btnRight">▶</div>
+  </div>
+  <div class="btn" id="jump">⤴</div>
+</div>
+<div id="overlay">
+  <h1 id="ovTitle">Ёжик-Путешественник</h1>
+  <p id="ovText">Собирай монетки, избегай пропастей и доберись до портала!<br>Управление: кнопки на экране или ← → ↑ / A D Space</p>
+  <button id="ovBtn">Играть</button>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const levelBox = document.getElementById('levelBox');
+  const coinBox = document.getElementById('coinBox');
+  const overlay = document.getElementById('overlay');
+  const ovTitle = document.getElementById('ovTitle');
+  const ovText = document.getElementById('ovText');
+  const ovBtn = document.getElementById('ovBtn');
+
+  const VW = 800, VH = 450;
+  let scale = 1, offsetX = 0, offsetY = 0;
+
+  function resize() {
+    const w = window.innerWidth, h = window.innerHeight;
+    canvas.width = w * devicePixelRatio;
+    canvas.height = h * devicePixelRatio;
+    canvas.style.width = w + 'px';
+    canvas.style.height = h + 'px';
+    const s = Math.min(w / VW, h / VH);
+    scale = s * devicePixelRatio;
+    offsetX = (w - VW * s) / 2;
+    offsetY = (h - VH * s) / 2;
+  }
+  window.addEventListener('resize', resize);
+  window.addEventListener('orientationchange', resize);
+  resize();
+
+  const input = { left: false, right: false, jump: false, jumpPressed: false };
+
+  function bindBtn(id, key) {
+    const el = document.getElementById(id);
+    const on = e => { e.preventDefault(); input[key] = true; if (key === 'jump') input.jumpPressed = true; el.classList.add('active'); };
+    const off = e => { e.preventDefault(); input[key] = false; el.classList.remove('active'); };
+    el.addEventListener('touchstart', on, { passive: false });
+    el.addEventListener('touchend', off, { passive: false });
+    el.addEventListener('touchcancel', off, { passive: false });
+    el.addEventListener('mousedown', on);
+    el.addEventListener('mouseup', off);
+    el.addEventListener('mouseleave', off);
+  }
+  bindBtn('btnLeft', 'left');
+  bindBtn('btnRight', 'right');
+  bindBtn('jump', 'jump');
+
+  document.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+  document.addEventListener('gesturestart', e => e.preventDefault());
+
+  const keyMap = {
+    'ArrowLeft': 'left', 'KeyA': 'left',
+    'ArrowRight': 'right', 'KeyD': 'right',
+    'ArrowUp': 'jump', 'Space': 'jump', 'KeyW': 'jump'
+  };
+  window.addEventListener('keydown', e => {
+    if (keyMap[e.code]) {
+      e.preventDefault();
+      input[keyMap[e.code]] = true;
+      if (keyMap[e.code] === 'jump') input.jumpPressed = true;
+    }
+  });
+  window.addEventListener('keyup', e => {
+    if (keyMap[e.code]) { e.preventDefault(); input[keyMap[e.code]] = false; }
+  });
+
+  function mulberry32(a) {
+    return function() {
+      a |= 0; a = a + 0x6D2B79F5 | 0;
+      let t = a;
+      t = Math.imul(t ^ t >>> 15, t | 1);
+      t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+
+  const GRAVITY = 1700;
+  const MOVE_SPEED = 260;
+  const JUMP_V = -640;
+  const PLAYER_W = 34, PLAYER_H = 34;
+
+  function generateLevel(n) {
+    const rnd = mulberry32(1337 + n * 9173);
+    const difficulty = Math.min(1, (n - 1) / 49);
+    const levelWidth = 2400 + Math.floor(rnd() * 1200) + Math.floor(difficulty * 800);
+    const platforms = [];
+    const coins = [];
+    const checkpoints = [];
+
+    // Стартовая платформа — она же первый чекпоинт
+    platforms.push({ x: 0, y: 360, w: 220, h: 30, grass: true, move: false });
+    checkpoints.push({ x: 60, y: 300, active: true });
+
+    let lastX = 110, lastY = 360;
+    const targetCount = 9;
+
+    for (let i = 0; i < targetCount; i++) {
+      const progress = (i + 1) / targetCount;
+      // Платформы на треть ближе: зазоры ~2/3 от прежних
+      const gapX = 60 + rnd() * (55 + difficulty * 70);   // было 90+80..100
+      const dy = (rnd() - 0.5) * (100 + difficulty * 55); // было 150+80
+      let nx = lastX + gapX + 55 + rnd() * 35;             // было +80+50
+      let ny = Math.max(120, Math.min(400, lastY + dy));
+      const pw = 70 + rnd() * 90;
+      if (nx + pw > levelWidth - 200) { nx = levelWidth - 200 - pw; }
+      const move = (i % 3 === 2);
+      platforms.push({ x: nx, y: ny, w: pw, h: 22, grass: true, move: move, mx: nx, my: ny, phase: rnd() * Math.PI * 2 });
+
+      if ((i + 1) % 4 === 0 && i < targetCount - 1) {
+        checkpoints.push({ x: nx + pw / 2, y: ny - 40, active: false });
+      }
+
+      const coinChance = 0.55 - difficulty * 0.15;
+      if (rnd() < coinChance) {
+        coins.push({ x: nx + pw / 2, y: ny - 30, taken: false, t: rnd() * Math.PI * 2 });
+      }
+      if (rnd() < 0.3) {
+        coins.push({ x: nx + pw / 2 + (rnd() - 0.5) * 40, y: ny - 70 - rnd() * 30, taken: false, t: rnd() * Math.PI * 2 });
+      }
+
+      lastX = nx + pw / 2;
+      lastY = ny;
+    }
+
+    // Финальная платформа с порталом — поближе к предпоследней (не трогаем)
+    const lastPlat = platforms[platforms.length - 1];
+    const finishGap = 60 + rnd() * 40;
+    const fw = 180;
+    const fx = lastPlat.x + lastPlat.w + finishGap;
+    const fy = Math.max(180, lastPlat.y + (rnd() - 0.5) * 40);
+    platforms.push({ x: fx, y: fy, w: fw, h: 30, grass: true, move: false });
+
+    const targetCoins = 10 + Math.floor(rnd() * 4);
+    while (coins.length < targetCoins) {
+      const p = platforms[1 + Math.floor(rnd() * (platforms.length - 2))];
+      if (!p) break;
+      coins.push({ x: p.x + p.w / 2 + (rnd() - 0.5) * 30, y: p.y - 30 - rnd() * 40, taken: false, t: rnd() * Math.PI * 2 });
+    }
+
+    // Портал — прямо на финальной платформе, по центру
+    return {
+      n,
+      width: levelWidth,
+      height: VH + 200,
+      platforms,
+      coins,
+      checkpoints,
+      finish: { x: fx + fw / 2 - 30, y: fy - 60, w: 60, h: 60 },
+      start: { x: 60, y: 300 }
+    };
+  }
+
+  const state = {
+    level: 1,
+    maxLevel: 50,
+    data: null,
+    player: null,
+    camera: { x: 0, y: 0 },
+    time: 0,
+    coinsCollected: 0,
+    totalCoins: 0,
+    won: false,
+    dead: false,
+    deadTimer: 0,
+    particles: [],
+    checkpointIdx: 0
+  };
+
+  function loadLevel(n) {
+    state.data = generateLevel(n);
+    state.player = {
+      x: state.data.start.x, y: state.data.start.y,
+      vx: 0, vy: 0,
+      w: PLAYER_W, h: PLAYER_H,
+      onGround: false,
+      facing: 1,
+      walkPhase: 0
+    };
+    state.coinsCollected = 0;
+    state.totalCoins = state.data.coins.length;
+    state.won = false;
+    state.dead = false;
+    state.deadTimer = 0;
+    state.particles = [];
+    state.camera.x = 0;
+    state.checkpointIdx = 0;
+    updateHUD();
+  }
+
+  function respawnAtCheckpoint() {
+    const cp = state.data.checkpoints[state.checkpointIdx];
+    if (!cp) return;
+    state.player.x = cp.x;
+    state.player.y = cp.y;
+    state.player.vx = 0;
+    state.player.vy = 0;
+    state.player.onGround = false;
+  }
+
+  function updateHUD() {
+    levelBox.textContent = `Уровень: ${state.level} / ${state.maxLevel}`;
+    coinBox.textContent = `🪙 ${state.coinsCollected} / ${state.totalCoins}`;
+  }
+
+  function rectOverlap(a, b) {
+    return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+  }
+
+  function updatePlayer(dt) {
+    const p = state.player;
+    // Стоим на платформе — едем вместе с ней
+    let standingPl = null;
+    for (const pl of state.data.platforms) {
+      if (rectOverlap(p, pl) && p.vy >= 0 && p.y + p.h - pl.y <= 6) {
+        standingPl = pl;
+        break;
+      }
+    }
+    if (standingPl) {
+      p.x += standingPl.vx * dt;
+      p.y += standingPl.vy * dt;
+    }
+
+    let ax = 0;
+    if (input.left) { ax -= 1; p.facing = -1; }
+    if (input.right) { ax += 1; p.facing = 1; }
+    p.vx = ax * MOVE_SPEED;
+
+    if (input.jumpPressed && p.onGround) {
+      p.vy = JUMP_V;
+      p.onGround = false;
+      spawnParticles(p.x + p.w / 2, p.y + p.h, 6, '#d8c49a');
+    }
+    input.jumpPressed = false;
+
+    p.vy += GRAVITY * dt;
+    if (p.vy > 1200) p.vy = 1200;
+
+    p.x += p.vx * dt;
+    for (const pl of state.data.platforms) {
+      if (rectOverlap(p, pl)) {
+        if (p.vx > 0) p.x = pl.x - p.w;
+        else if (p.vx < 0) p.x = pl.x + pl.w;
+      }
+    }
+    if (p.x < 0) p.x = 0;
+    if (p.x + p.w > state.data.width) p.x = state.data.width - p.w;
+
+    p.y += p.vy * dt;
+    p.onGround = false;
+    for (const pl of state.data.platforms) {
+      if (rectOverlap(p, pl)) {
+        if (p.vy > 0) {
+          p.y = pl.y - p.h;
+          p.vy = 0;
+          p.onGround = true;
+        } else if (p.vy < 0) {
+          p.y = pl.y + pl.h;
+          p.vy = 0;
+        }
+      }
+    }
+
+    if (p.onGround && Math.abs(p.vx) > 10) p.walkPhase += dt * 10;
+    else p.walkPhase *= 0.9;
+
+    if (p.y > state.data.height) {
+      killPlayer();
+    }
+
+    // Чекпоинты
+    for (let i = 0; i < state.data.checkpoints.length; i++) {
+      const cp = state.data.checkpoints[i];
+      if (cp.active) continue;
+      const dx = (p.x + p.w / 2) - cp.x;
+      const dy = (p.y + p.h / 2) - cp.y;
+      if (dx * dx + dy * dy < 36 * 36) {
+        cp.active = true;
+        state.checkpointIdx = i;
+        spawnParticles(cp.x, cp.y, 14, '#7ec850');
+      }
+    }
+
+    for (const c of state.data.coins) {
+      if (c.taken) continue;
+      const dx = (p.x + p.w / 2) - c.x;
+      const dy = (p.y + p.h / 2) - c.y;
+      if (dx * dx + dy * dy < 28 * 28) {
+        c.taken = true;
+        state.coinsCollected++;
+        spawnParticles(c.x, c.y, 10, '#ffd84a');
+        updateHUD();
+      }
+    }
+
+    const f = state.data.finish;
+    if (rectOverlap(p, f)) {
+      winLevel();
+    }
+  }
+
+  function killPlayer() {
+    if (state.dead) return;
+    state.dead = true;
+    state.deadTimer = 0;
+    spawnParticles(state.player.x + state.player.w / 2, state.player.y + state.player.h / 2, 20, '#c0392b');
+  }
+
+  function winLevel() {
+    if (state.won) return;
+    state.won = true;
+    spawnParticles(state.player.x + state.player.w / 2, state.player.y, 30, '#ffd84a');
+    setTimeout(() => {
+      if (state.level < state.maxLevel) {
+        state.level++;
+        loadLevel(state.level);
+        hideOverlay();
+      } else {
+        showOverlay('🎉 Победа!', 'Ты прошёл все 50 уровней! Настоящий ёжик-герой.', 'Играть снова', () => { state.level = 1; loadLevel(1); hideOverlay(); });
+      }
+    }, 700);
+  }
+
+  function spawnParticles(x, y, count, color) {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const s = 60 + Math.random() * 180;
+      state.particles.push({
+        x, y,
+        vx: Math.cos(a) * s,
+        vy: Math.sin(a) * s - 80,
+        life: 0.6 + Math.random() * 0.4,
+        age: 0,
+        color,
+        size: 2 + Math.random() * 3
+      });
+    }
+  }
+
+  function updateParticles(dt) {
+    for (const pt of state.particles) {
+      pt.age += dt;
+      pt.vy += GRAVITY * 0.5 * dt;
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+    }
+    state.particles = state.particles.filter(pt => pt.age < pt.life);
+  }
+
+  function updateCamera() {
+    const p = state.player;
+    const targetX = p.x + p.w / 2 - VW / 2;
+    const targetY = p.y + p.h / 2 - VH / 2 + 40;
+    state.camera.x += (targetX - state.camera.x) * 0.12;
+    state.camera.y += (targetY - state.camera.y) * 0.08;
+    state.camera.x = Math.max(0, Math.min(state.data.width - VW, state.camera.x));
+    state.camera.y = Math.max(-100, Math.min(state.data.height - VH, state.camera.y));
+  }
+
+  function drawBackground() {
+    const t = (state.level - 1) / 49;
+    const skyTop = lerpColor([135, 206, 235], [255, 150, 100], t * 0.6);
+    const skyBot = lerpColor([176, 224, 230], [255, 200, 150], t * 0.6);
+    const g = ctx.createLinearGradient(0, 0, 0, VH);
+    g.addColorStop(0, `rgb(${skyTop.join(',')})`);
+    g.addColorStop(1, `rgb(${skyBot.join(',')})`);
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, VW, VH);
+
+    const camX = state.camera.x;
+    ctx.fillStyle = 'rgba(100,150,100,0.5)';
+    for (let i = 0; i < 8; i++) {
+      const hx = (i * 350 - camX * 0.3) % (VW + 400) - 200;
+      ctx.beginPath();
+      ctx.arc(hx, VH - 60, 180, Math.PI, 0);
+      ctx.fill();
+    }
+    ctx.fillStyle = 'rgba(80,130,80,0.6)';
+    for (let i = 0; i < 10; i++) {
+      const hx = (i * 250 - camX * 0.5) % (VW + 300) - 150;
+      ctx.beginPath();
+      ctx.arc(hx, VH - 30, 120, Math.PI, 0);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    for (let i = 0; i < 6; i++) {
+      const cx = ((i * 400 + state.time * 8) - camX * 0.2) % (VW + 300) - 150;
+      const cy = 50 + (i % 3) * 30;
+      drawCloud(cx, cy, 40);
+    }
+  }
+
+  function drawCloud(x, y, r) {
+    ctx.beginPath();
+    ctx.arc(x, y, r * 0.7, 0, Math.PI * 2);
+    ctx.arc(x + r * 0.6, y - r * 0.2, r * 0.6, 0, Math.PI * 2);
+    ctx.arc(x + r * 1.1, y, r * 0.7, 0, Math.PI * 2);
+    ctx.arc(x + r * 0.5, y + r * 0.2, r * 0.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function lerpColor(a, b, t) {
+    return [
+      Math.round(a[0] + (b[0] - a[0]) * t),
+      Math.round(a[1] + (b[1] - a[1]) * t),
+      Math.round(a[2] + (b[2] - a[2]) * t)
+    ];
+  }
+
+  function drawWorld() {
+    ctx.save();
+    ctx.scale(scale, scale);
+    ctx.translate(offsetX / devicePixelRatio, offsetY / devicePixelRatio);
+    ctx.save();
+    ctx.translate(-state.camera.x, -state.camera.y);
+
+    drawBackground_world();
+
+    for (const cp of state.data.checkpoints) {
+      drawCheckpoint(cp);
+    }
+
+    for (const pl of state.data.platforms) {
+      drawPlatform(pl);
+    }
+
+    for (const c of state.data.coins) {
+      if (!c.taken) drawCoin(c);
+    }
+
+    drawFinish(state.data.finish);
+    drawHedgehog(state.player);
+
+    for (const pt of state.particles) {
+      const a = 1 - pt.age / pt.life;
+      ctx.globalAlpha = a;
+      ctx.fillStyle = pt.color;
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    ctx.restore();
+    ctx.restore();
+  }
+
+  function drawBackground_world() {
+    const g = ctx.createLinearGradient(0, VH - 40, 0, state.data.height);
+    g.addColorStop(0, 'rgba(20,10,30,0)');
+    g.addColorStop(1, 'rgba(20,10,30,0.95)');
+    ctx.fillStyle = g;
+    ctx.fillRect(state.camera.x, VH - 40, VW, state.data.height - VH + 40);
+  }
+
+  function drawCheckpoint(cp) {
+    const pulse = 0.6 + 0.4 * Math.sin(state.time * 3);
+    ctx.fillStyle = cp.active ? `rgba(126,200,80,${0.5 + 0.5 * pulse})` : 'rgba(200,200,200,0.35)';
+    ctx.beginPath();
+    ctx.arc(cp.x, cp.y, 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = cp.active ? '#4f9a2e' : '#888';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = cp.active ? '#7ec850' : '#aaa';
+    ctx.beginPath();
+    ctx.moveTo(cp.x, cp.y - 14);
+    ctx.lineTo(cp.x + 10, cp.y - 8);
+    ctx.lineTo(cp.x, cp.y - 2);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  function drawPlatform(pl) {
+    ctx.fillStyle = '#8b5a2b';
+    ctx.fillRect(pl.x, pl.y, pl.w, pl.h);
+    ctx.fillStyle = '#5a3a1b';
+    ctx.fillRect(pl.x, pl.y + pl.h - 4, pl.w, 4);
+    if (pl.grass) {
+      ctx.fillStyle = '#4caf50';
+      ctx.fillRect(pl.x, pl.y, pl.w, 6);
+      ctx.fillStyle = '#66cc6a';
+      ctx.fillRect(pl.x, pl.y, pl.w, 3);
+      ctx.fillStyle = '#4caf50';
+      for (let i = 0; i < pl.w; i += 8) {
+        ctx.fillRect(pl.x + i, pl.y - 3, 2, 3);
+      }
+    }
+    ctx.fillStyle = 'rgba(255,255,255,0.1)';
+    ctx.fillRect(pl.x, pl.y + 6, pl.w, 2);
+  }
+
+  function drawCoin(c) {
+    const bob = Math.sin(state.time * 4 + c.t) * 3;
+    const x = c.x, y = c.y + bob;
+    ctx.fillStyle = 'rgba(255,220,80,0.3)';
+    ctx.beginPath();
+    ctx.arc(x, y, 14, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ffd84a';
+    ctx.beginPath();
+    ctx.arc(x, y, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#c99a1f';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.fillStyle = '#fff6c0';
+    ctx.beginPath();
+    ctx.arc(x - 3, y - 3, 2.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function drawFinish(f) {
+    const cx = f.x + f.w / 2, cy = f.y + f.h / 2;
+    ctx.save();
+    ctx.translate(cx, cy);
+    for (let i = 0; i < 3; i++) {
+      ctx.rotate(state.time * (1.5 + i * 0.4));
+      ctx.strokeStyle = `hsla(${(state.time * 60 + i * 60) % 360}, 80%, 60%, 0.8)`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 22 - i * 3, 28 - i * 4, 0, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    const rg = ctx.createRadialGradient(0, 0, 0, 0, 0, 20);
+    rg.addColorStop(0, 'rgba(255,255,255,0.9)');
+    rg.addColorStop(0.5, 'rgba(180,120,255,0.6)');
+    rg.addColorStop(1, 'rgba(100,50,200,0)');
+    ctx.fillStyle = rg;
+    ctx.beginPath();
+    ctx.arc(0, 0, 22, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.fillStyle = 'rgba(180,120,255,0.25)';
+    ctx.beginPath();
+    ctx.ellipse(cx, f.y + f.h + 4, 30, 6, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function drawHedgehog(p) {
+    const cx = p.x + p.w / 2;
+    const cy = p.y + p.h / 2;
+    const bob = p.onGround ? Math.sin(p.walkPhase) * 1.5 : 0;
+    const squish = !p.onGround ? (p.vy < 0 ? 0.9 : 1.1) : 1;
+
+    ctx.save();
+    ctx.translate(cx, cy + bob);
+    ctx.scale(p.facing, 1);
+    ctx.scale(1 / squish, squish);
+
+    ctx.fillStyle = '#5a3a22';
+    const spikes = 11;
+    for (let i = 0; i < spikes; i++) {
+      const a = -Math.PI * 0.85 + (i / (spikes - 1)) * Math.PI * 1.3;
+      const r1 = 14, r2 = 22;
+      const x1 = Math.cos(a) * r1, y1 = Math.sin(a) * r1;
+      const x2 = Math.cos(a) * r2, y2 = Math.sin(a) * r2;
+      ctx.beginPath();
+      ctx.moveTo(x1 - Math.sin(a) * 3, y1 + Math.cos(a) * 3);
+      ctx.lineTo(x2, y2);
+      ctx.lineTo(x1 + Math.sin(a) * 3, y1 - Math.cos(a) * 3);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.fillStyle = '#7a5232';
+    for (let i = 0; i < spikes; i++) {
+      const a = -Math.PI * 0.85 + (i / (spikes - 1)) * Math.PI * 1.3;
+      const r = 20;
+      ctx.beginPath();
+      ctx.arc(Math.cos(a) * r, Math.sin(a) * r, 2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.fillStyle = '#c98a5b';
+    ctx.beginPath();
+    ctx.arc(0, 0, 15, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#f0d4a8';
+    ctx.beginPath();
+    ctx.arc(6, 2, 10, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#a06a3f';
+    ctx.beginPath();
+    ctx.arc(-2, -10, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#f0d4a8';
+    ctx.beginPath();
+    ctx.arc(-2, -10, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.arc(9, -2, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#1a1a1a';
+    ctx.beginPath();
+    ctx.arc(10, -2, 2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.beginPath();
+    ctx.arc(10.6, -2.6, 0.7, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#1a1a1a';
+    ctx.beginPath();
+    ctx.arc(15, 2, 2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = '#5a3a22';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(12, 5, 2, 0, Math.PI * 0.8);
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(255,130,130,0.5)';
+    ctx.beginPath();
+    ctx.arc(7, 5, 2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#8a5a35';
+    const legSwing = p.onGround ? Math.sin(p.walkPhase) * 3 : 0;
+    ctx.beginPath();
+    ctx.arc(-4, 13 + legSwing, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(6, 13 - legSwing, 3.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.restore();
+  }
+
+  function showOverlay(title, text, btnText, cb) {
+    ovTitle.textContent = title;
+    ovText.innerHTML = text;
+    ovBtn.textContent = btnText;
+    overlay.style.display = 'flex';
+    ovBtn.onclick = () => { hideOverlay(); if (cb) cb(); };
+  }
+  function hideOverlay() { overlay.style.display = 'none'; }
+
+  let lastTime = performance.now();
+  function loop(now) {
+    let dt = (now - lastTime) / 1000;
+    lastTime = now;
+    if (dt > 0.05) dt = 0.05;
+    state.time += dt;
+
+    for (const pl of state.data.platforms) {
+      if (pl.move) {
+        const prevX = pl.x, prevY = pl.y;
+        pl.x = pl.mx + Math.sin(state.time * 1.5 + pl.phase) * 50;
+        pl.y = pl.my + Math.cos(state.time * 1.2 + pl.phase) * 20;
+        pl.vx = (pl.x - prevX) / dt;
+        pl.vy = (pl.y - prevY) / dt;
+      } else {
+        pl.vx = 0;
+        pl.vy = 0;
+      }
+    }
+
+    if (!state.won && !state.dead) {
+      updatePlayer(dt);
+    } else if (state.dead) {
+      state.deadTimer += dt;
+      if (state.deadTimer > 0.9) {
+        respawnAtCheckpoint();
+        state.dead = false;
+        state.deadTimer = 0;
+      }
+    }
+    updateParticles(dt);
+    updateCamera();
+
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    drawWorld();
+
+    requestAnimationFrame(loop);
+  }
+
+  loadLevel(1);
+  showOverlay('🦔 Ёжик-Путешественник',
+    'Собирай монетки и добирайся до светящегося портала!<br>Остерегайся пропасти — ёжик может упасть.<br><br>Управление: кнопки ◀ ▶ ⤴ или ← → ↑ / A D Space',
+    'Начать приключение',
+    () => {});
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
